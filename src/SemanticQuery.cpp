@@ -945,6 +945,9 @@ std::vector<DocumentSymbolEntry> SemanticQuery::getDocumentSymbols(const Documen
             // identical note) -- EnumDeclExprAST has no separate NameLoc.
             symbols.push_back({enumDecl->getName(), 10 /* Enum */, enumDecl->getLoc(), 1});
         } else if (auto fnDef = dynamic_cast<const FuncDefExprAST*>(node)) {
+            // A lambda is hoisted to a top-level `lambda@L:C` function the
+            // user never wrote; it belongs to the function it appears in.
+            if (fnDef->IsLambda) continue;
             symbols.push_back({fnDef->getName(), 12 /* Function */,
                                fnDef->getNameLoc(), bareNameLength(fnDef->getName())});
         }

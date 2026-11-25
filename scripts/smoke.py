@@ -472,7 +472,7 @@ def t_completion_prelude_functions(c, d):
     text = ("fn max(left: int, right: int): int {\n    return left;\n}\n\nfn main(): int {\n    pri\n    return 0;\n}\n")
     own = [i for i in complete_at(c, d, "prel2.tr", text, "pri\n", offset=3) if i["label"] == "max"]
     check(len(own) == 1, "a hidden prelude `max` is offered beside the file's own: %d items" % len(own))
-    check("int left" in own[0].get("detail", ""), "the `max` offered is not the file's own: %r" % own[0].get("detail"))
+    check("left: int" in own[0].get("detail", ""), "the `max` offered is not the file's own: %r" % own[0].get("detail"))
 
 
 def t_completion_member_of_unimported_module_adds_the_import(c, d):
@@ -699,6 +699,16 @@ def t_document_symbols(c, d):
     names = json.dumps(syms)
     for want in ("Point", "add", "main"):
         check(want in names, "document symbols lack %r" % want)
+
+
+def t_document_symbols_leave_out_lambdas(c, d):
+    src = ("fn apply(f: fn(int): int, x: int): int {\n    return f(x);\n}\n\n"
+           "fn main(): int {\n    return apply(fn(x: int): int { return x + 1; }, 1);\n}\n")
+    doc = Doc(c, d / "symlam.tr", src)
+    doc.diagnostics()
+    syms = c.result("textDocument/documentSymbol", {"textDocument": doc.td()})
+    names = [s["name"] for s in syms]
+    check(names == ["apply", "main"], "document symbols are %r, want apply and main" % names)
 
 
 def t_semantic_tokens(c, d):
