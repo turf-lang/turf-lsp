@@ -565,8 +565,8 @@ public:
         // can currently be (primitives, struct/enum names, generics written
         // out in full like `List<int>` -- there's no shorthand spelling that
         // could disagree with getName()).
-        if (Node.getType())
-            addToken(Node.getTypeLoc(), Node.getType()->getName().length(), SemanticTokenType::Type);
+        if (Node.getWrittenTypePtr())
+            addToken(Node.getTypeLoc(), Node.getWrittenTypePtr()->getName().length(), SemanticTokenType::Type);
         if (Node.getInitializer()) {
             const_cast<ExprAST*>(Node.getInitializer())->accept(*this);
         }
@@ -579,7 +579,7 @@ public:
         // synthetic 'self' param automatically -- its Loc/TypeLoc are both
         // the default {0,0} (see ParamDecl's doc comment), and addToken()
         // already guards `loc.Line > 0`.
-        for (const auto &Param : Node.getParams()) {
+        for (const auto &Param : Node.getWrittenParams()) {
             addToken(Param.Loc, Param.Name.length(), SemanticTokenType::Parameter);
             if (Param.Type)
                 addToken(Param.TypeLoc, Param.Type->getName().length(), SemanticTokenType::Type);
