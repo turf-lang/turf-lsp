@@ -313,7 +313,7 @@ std::optional<HoverInfo> SemanticQuery::hover(const DocumentAnalysis& analysis, 
             std::string text = "```turf\n";
             text += (sym->IsImmutable ? "immut " : "mut ");
             text += sym->Name + ": ";
-            text += (sym->Type ? sym->Type->getName() : "unknown");
+            text += turf::typeSpelling(sym->Type.get());
             text += "\n```";
             if (sym->IsParameter) text += "\nparameter";
             return HoverInfo{text, varNode->getLoc(), static_cast<int>(varNode->getName().length())};
@@ -323,7 +323,7 @@ std::optional<HoverInfo> SemanticQuery::hover(const DocumentAnalysis& analysis, 
             std::string text = "```turf\n";
             text += (sym->IsImmutable ? "immut " : "mut ");
             text += sym->Name + ": ";
-            text += (sym->Type ? sym->Type->getName() : "unknown");
+            text += turf::typeSpelling(sym->Type.get());
             text += "\n```";
             return HoverInfo{text, varDecl->getNameLoc(), static_cast<int>(varDecl->getName().length())};
         }
