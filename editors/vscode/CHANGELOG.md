@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1
+
+- Published for Linux arm64 (Raspberry Pi, AWS Graviton, Asahi Linux, arm64
+  cloud machines), as the extension and as the standalone server archive
+  `turf-lsp-linux-arm64-1.4.1.tar.gz`. It needs glibc 2.35 or newer. The
+  server and the bundled standard library are otherwise those of 1.4.0
+  (TurfLang 2.4.0).
+
 ## 1.4.0
 
 - The language server embeds the TurfLang 2.4.0 compiler front end, and the
