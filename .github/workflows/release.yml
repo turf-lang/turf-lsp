@@ -48,6 +48,21 @@ jobs:
           fi
           ls -l dist
 
+      # Every platform build.yml makes, each as a .vsix and a server archive.
+      # A missing one is a release without that platform: stop before anything
+      # is published.
+      - name: Every platform is there
+        run: |
+          version=$(node -p "require('./editors/vscode/package.json').version")
+          missing=0
+          for target in linux-x64 linux-arm64 darwin-arm64 win32-x64; do
+            ext=tar.gz; [ "$target" = win32-x64 ] && ext=zip
+            for f in "dist/turf-$target-$version.vsix" "dist/turf-lsp-$target-$version.$ext"; do
+              [ -f "$f" ] || { echo "::error::$f is missing"; missing=1; }
+            done
+          done
+          exit $missing
+
       - name: GitHub release
         uses: softprops/action-gh-release@v2
         with:

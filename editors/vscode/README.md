@@ -35,8 +35,9 @@ language server, so the editor agrees with `turf build`.
 
 ## Requirements
 
-None for editing. The extension is published for Linux x64, Windows x64 and macOS on
-Apple silicon, with the server and standard library bundled for each.
+None for editing. The extension is published for Linux x64, Linux arm64, Windows x64
+and macOS on Apple silicon, with the server and standard library bundled for each.
+Linux builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12).
 
 Running a program needs the Turf toolchain, the `turf` command, which comes from the
 [Turf compiler repository](https://github.com/turf-lang/turf-lang). Without it, Run,
