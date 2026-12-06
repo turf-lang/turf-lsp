@@ -45,6 +45,7 @@ static int bareNameLength(const std::string &qualifiedName) {
 
 // A visitor that traverses the AST to find the tightest node enclosing a location.
 class NodeFinderVisitor : public ASTVisitor {
+    const turf::AnalysisResult& R_; // what resolution decided (the facade's queries)
     int TargetLine;
     int TargetCol;
     const ExprAST* BestNode = nullptr;
@@ -61,7 +62,8 @@ class NodeFinderVisitor : public ASTVisitor {
     }
 
 public:
-    NodeFinderVisitor(int line, int col) : TargetLine(line), TargetCol(col) {}
+    NodeFinderVisitor(const turf::AnalysisResult& r, int line, int col)
+        : R_(r), TargetLine(line), TargetCol(col) {}
 
     const ExprAST* getBestNode() const { return BestNode; }
 
@@ -152,9 +154,9 @@ public:
 
     void visitFuncCall(FuncCallExprAST &Node) override {
         if (Node.getCallee()) const_cast<ExprAST*>(Node.getCallee())->accept(*this);
-        // `Module::func(...)` / `StructName::method(...)`: Resolver sets
-        // ResolvedCallTarget on THIS (FuncCallExprAST) node, not on the
-        // ScopeAccessExprAST callee -- visitScopeAccess (below) would
+        // `Module::func(...)` / `StructName::method(...)`: the call target
+        // the facade's functionOf() answers is THIS (FuncCallExprAST) node's,
+        // not the ScopeAccessExprAST callee's -- visitScopeAccess (below) would
         // otherwise leave the callee itself as BestNode when the cursor is
         // on the right-hand name, which getDeclarationLoc()/hoverText()
         // don't know how to read a resolved call target off of. Runs AFTER
@@ -164,16 +166,16 @@ public:
                 BestNode = &Node;
             }
         } else if (auto varCallee = dynamic_cast<const VariableExprAST*>(Node.getCallee())) {
-            // A bare `add(...)` callee is a VariableExprAST whose own
-            // ResolvedSymbol is null -- it names a FUNCTION, not a real
+            // A bare `add(...)` callee is a VariableExprAST with no
+            // symbolOf() -- it names a FUNCTION, not a real
             // variable binding, so visitVariable's ordinary checkNode()
             // above already made it BestNode purely by position, but
             // hoverText()/getDeclarationLoc() can't read a call target off
             // a null-symbol variable. Retarget to the FuncCallExprAST
-            // itself (which DOES carry getResolvedCallTarget()) so a plain
+            // itself (which DOES have a functionOf()) so a plain
             // free-function call hovers/jumps exactly like a module- or
             // struct-qualified one already does above.
-            if (!varCallee->getResolvedSymbol() &&
+            if (!R_.symbolOf(varCallee) &&
                 contains(varCallee->getLoc(), static_cast<int>(varCallee->getName().length()))) {
                 BestNode = &Node;
             }
@@ -225,7 +227,7 @@ public:
 };
 
 const ExprAST* SemanticQuery::findNodeAt(const DocumentAnalysis& analysis, int line, int col) {
-    NodeFinderVisitor visitor(line, col);
+    NodeFinderVisitor visitor(analysis.result, line, col);
     // Skip the synthetic prelude imports (see DocumentAnalysis::
     // preludeImportCount's doc comment) -- they're not real source the
     // user can click on.
@@ -237,19 +239,21 @@ const ExprAST* SemanticQuery::findNodeAt(const DocumentAnalysis& analysis, int l
     return visitor.getBestNode();
 }
 
-std::optional<SymbolLocation> SemanticQuery::getDeclarationLoc(const ExprAST* node) {
+std::optional<SymbolLocation> SemanticQuery::getDeclarationLoc(const DocumentAnalysis& analysis,
+                                                                const ExprAST* node) {
+    const turf::AnalysisResult& R_ = analysis.result;
     if (!node) return std::nullopt;
 
     if (auto varNode = dynamic_cast<const VariableExprAST*>(node)) {
-        if (auto sym = varNode->getResolvedSymbol()) {
+        if (auto sym = R_.symbolOf(varNode)) {
             return SymbolLocation{sym->DeclLoc, "", static_cast<int>(sym->Name.length())};
         }
     } else if (auto varDecl = dynamic_cast<const VarDeclExprAST*>(node)) {
-        if (auto sym = varDecl->getResolvedSymbol()) {
+        if (auto sym = R_.symbolOf(varDecl)) {
             return SymbolLocation{sym->DeclLoc, "", static_cast<int>(sym->Name.length())};
         }
     } else if (auto callNode = dynamic_cast<const FuncCallExprAST*>(node)) {
-        if (auto target = callNode->getResolvedCallTarget()) {
+        if (auto target = R_.functionOf(callNode)) {
             // bareNameLength(), not a raw .length(): a struct method's
             // BaseName/getName() can be the qualified "Struct.method" (same
             // reasoning as bareNameLength()'s own doc comment above), but
@@ -258,11 +262,11 @@ std::optional<SymbolLocation> SemanticQuery::getDeclarationLoc(const ExprAST* no
             return SymbolLocation{target->DeclLoc, target->SourceModule, bareNameLength(target->BaseName)};
         }
     } else if (auto fnDef = dynamic_cast<const FuncDefExprAST*>(node)) {
-        if (auto target = fnDef->getResolvedDef()) {
+        if (auto target = R_.functionOf(fnDef)) {
             return SymbolLocation{target->DeclLoc, target->SourceModule, bareNameLength(target->BaseName)};
         }
     } else if (auto methodNode = dynamic_cast<const MethodCallExprAST*>(node)) {
-        if (auto target = methodNode->getResolvedCallTarget()) {
+        if (auto target = R_.functionOf(methodNode)) {
             return SymbolLocation{target->DeclLoc, target->SourceModule, bareNameLength(target->BaseName)};
         }
     }
@@ -276,23 +280,23 @@ namespace {
 // (never a guess) for anything it doesn't specifically handle, e.g. a
 // binary expression or a literal. Not a general type-inference engine: it
 // only reads data the Resolver/TypeChecker already attached to the node.
-TurfTypePtr exprType(const ExprAST* e) {
+TurfTypePtr exprType(const turf::AnalysisResult& R_, const ExprAST* e) {
     if (!e) return nullptr;
     if (auto v = dynamic_cast<const VariableExprAST*>(e)) {
-        auto sym = v->getResolvedSymbol();
+        auto sym = R_.symbolOf(v);
         return sym ? sym->Type : nullptr;
     }
     if (auto fa = dynamic_cast<const FieldAccessExprAST*>(e)) {
-        auto baseTy = exprType(fa->getBase());
+        auto baseTy = exprType(R_, fa->getBase());
         auto st = dynamic_cast<const TurfStructType*>(baseTy.get());
         return st ? st->getFieldType(fa->getFieldName()) : nullptr;
     }
     if (auto mc = dynamic_cast<const MethodCallExprAST*>(e)) {
-        auto target = mc->getResolvedCallTarget();
+        auto target = R_.functionOf(mc);
         return target ? target->ReturnType : nullptr;
     }
     if (auto fc = dynamic_cast<const FuncCallExprAST*>(e)) {
-        auto target = fc->getResolvedCallTarget();
+        auto target = R_.functionOf(fc);
         return target ? target->ReturnType : nullptr;
     }
     return nullptr;
@@ -302,28 +306,29 @@ TurfTypePtr exprType(const ExprAST* e) {
 std::optional<HoverInfo> SemanticQuery::hover(const DocumentAnalysis& analysis, const ExprAST* node,
                                               int cursorLine, int cursorCol) {
     if (!node) return std::nullopt;
+    const turf::AnalysisResult& R_ = analysis.result;
 
     if (auto varNode = dynamic_cast<const VariableExprAST*>(node)) {
-        if (auto sym = varNode->getResolvedSymbol()) {
+        if (auto sym = R_.symbolOf(varNode)) {
             std::string text = "```turf\n";
             text += (sym->IsImmutable ? "immut " : "mut ");
             text += sym->Name + ": ";
-            text += (sym->Type ? sym->Type->getName() : "unknown");
+            text += turf::typeSpelling(sym->Type.get());
             text += "\n```";
             if (sym->IsParameter) text += "\nparameter";
             return HoverInfo{text, varNode->getLoc(), static_cast<int>(varNode->getName().length())};
         }
     } else if (auto varDecl = dynamic_cast<const VarDeclExprAST*>(node)) {
-        if (auto sym = varDecl->getResolvedSymbol()) {
+        if (auto sym = R_.symbolOf(varDecl)) {
             std::string text = "```turf\n";
             text += (sym->IsImmutable ? "immut " : "mut ");
             text += sym->Name + ": ";
-            text += (sym->Type ? sym->Type->getName() : "unknown");
+            text += turf::typeSpelling(sym->Type.get());
             text += "\n```";
             return HoverInfo{text, varDecl->getNameLoc(), static_cast<int>(varDecl->getName().length())};
         }
     } else if (auto callNode = dynamic_cast<const FuncCallExprAST*>(node)) {
-        if (auto target = callNode->getResolvedCallTarget()) {
+        if (auto target = R_.functionOf(callNode)) {
             SourceLocation loc = callNode->getLoc();
             int len = static_cast<int>(target->BaseName.length());
             // `Module::func(...)`: the callee is a ScopeAccessExprAST and the
@@ -340,11 +345,11 @@ std::optional<HoverInfo> SemanticQuery::hover(const DocumentAnalysis& analysis, 
             return HoverInfo{"```turf\nfn " + target->signature() + "\n```", loc, len};
         }
     } else if (auto fnDef = dynamic_cast<const FuncDefExprAST*>(node)) {
-        if (auto target = fnDef->getResolvedDef()) {
-            // Overload listing: getResolvedDef() only
+        if (auto target = R_.functionOf(fnDef)) {
+            // Overload listing: functionOf() a declaration only
             // carries THIS declaration's own overload, but a bare function
             // NAME (as opposed to a specific call, which already resolved
-            // to exactly one via getResolvedCallTarget() above) is
+            // to exactly one via functionOf() the call above) is
             // ambiguous about which one the user means -- list every
             // overload sharing this flat name in the current file (an
             // imported module's own FuncDefExprAST is never hit-tested by
@@ -367,14 +372,14 @@ std::optional<HoverInfo> SemanticQuery::hover(const DocumentAnalysis& analysis, 
             return HoverInfo{text, fnDef->getNameLoc(), bareNameLength(fnDef->getName())};
         }
     } else if (auto methodNode = dynamic_cast<const MethodCallExprAST*>(node)) {
-        if (auto target = methodNode->getResolvedCallTarget()) {
+        if (auto target = R_.functionOf(methodNode)) {
             return HoverInfo{"```turf\nfn " + target->signature() + "\n```",
                              methodNode->getNameLoc(), static_cast<int>(methodNode->getMethod().length())};
         }
     } else if (auto structDecl = dynamic_cast<const StructDeclExprAST*>(node)) {
         std::string text = "```turf\nstruct " + structDecl->getName() + " {\n";
         for (const auto& field : structDecl->getFields()) {
-            text += "    " + field.Name + ": " + (field.Type ? field.Type->getName() : "unknown") + "\n";
+            text += "    " + field.Name + ": " + (field.Type ? field.Type->spelling() : "unknown") + "\n";
         }
         text += "}\n```";
         return HoverInfo{text, structDecl->getNameLoc(), static_cast<int>(structDecl->getName().length())};
@@ -382,7 +387,7 @@ std::optional<HoverInfo> SemanticQuery::hover(const DocumentAnalysis& analysis, 
         // `p.x` -- resolve p's type, then look the field up on it directly
         // via TurfStructType::getFieldType(), which needs no AST-level
         // struct-decl lookup (the type system already carries field data).
-        auto baseTy = exprType(fieldAccess->getBase());
+        auto baseTy = exprType(R_, fieldAccess->getBase());
         if (auto st = dynamic_cast<const TurfStructType*>(baseTy.get())) {
             if (auto fieldTy = st->getFieldType(fieldAccess->getFieldName())) {
                 std::string text = "```turf\n" + fieldAccess->getFieldName() + ": " +
@@ -401,7 +406,7 @@ std::optional<HoverInfo> SemanticQuery::hover(const DocumentAnalysis& analysis, 
                        cursorCol < scopeAccess->getRightLoc().Col +
                                        static_cast<int>(scopeAccess->getRightName().length());
         if (onRight) {
-            if (scopeAccess->ResolvedKind == ScopeAccessKind::EnumVariant) {
+            if (R_.scopeKindOf(scopeAccess) == ScopeAccessKind::EnumVariant) {
                 std::string text = "`" + scopeAccess->getRightName() +
                                    "` — variant of enum `" + scopeAccess->getLeftName() + "`";
                 return HoverInfo{text, scopeAccess->getRightLoc(),
@@ -483,14 +488,15 @@ private:
 
 std::optional<SymbolLocation> SemanticQuery::getTypeDefinitionLoc(const DocumentAnalysis& analysis,
                                                                    const ExprAST* node) {
-    auto ty = exprType(node);
+    const turf::AnalysisResult& R_ = analysis.result;
+    auto ty = exprType(R_, node);
     if (!ty) {
         // exprType() only understands VariableExprAST/FieldAccessExprAST/
         // MethodCallExprAST/FuncCallExprAST as a base -- a bare VarDeclExprAST
         // (the declaration site itself, not a use) carries its type directly
         // on the resolved symbol instead.
         if (auto varDecl = dynamic_cast<const VarDeclExprAST*>(node)) {
-            if (auto sym = varDecl->getResolvedSymbol()) ty = sym->Type;
+            if (auto sym = R_.symbolOf(varDecl)) ty = sym->Type;
         }
     }
     if (!ty) return std::nullopt;
@@ -520,7 +526,9 @@ std::optional<SymbolLocation> SemanticQuery::getTypeDefinitionLoc(const Document
 }
 
 class SemanticTokensVisitor : public ASTVisitor {
+    const turf::AnalysisResult& R_; // what resolution decided (the facade's queries)
 public:
+    explicit SemanticTokensVisitor(const turf::AnalysisResult& r) : R_(r) {}
     std::vector<SemanticToken> tokens;
 
     void addToken(const SourceLocation& loc, int length, SemanticTokenType type, int modifiers = 0) {
@@ -532,7 +540,7 @@ public:
     void visitVariable(VariableExprAST &Node) override {
         int modifiers = 0;
         SemanticTokenType type = SemanticTokenType::Variable;
-        if (auto sym = Node.getResolvedSymbol()) {
+        if (auto sym = R_.symbolOf(&Node)) {
             if (sym->IsImmutable) modifiers |= static_cast<int>(SemanticTokenModifier::Readonly);
             // A parameter is just a pre-bound local (see VariableSymbol::
             // IsParameter's doc comment in turf-lang) -- color its USES
@@ -551,14 +559,13 @@ public:
         addToken(Node.getNameLoc(), Node.getName().length(), SemanticTokenType::Variable, modifiers);
         // Type annotation (`: int` in `mut x: int = 5;`) -- turf-lang's
         // parser started recording this span on VarDeclExprAST specifically
-        // so tooling could color it (TurfType itself has no source location
-        // of its own; see VarDeclExprAST::TypeLoc's doc comment). Length is
-        // the type's rendered name, which matches source for every type this
-        // can currently be (primitives, struct/enum names, generics written
-        // out in full like `List<int>` -- there's no shorthand spelling that
-        // could disagree with getName()).
-        if (Node.getType())
-            addToken(Node.getTypeLoc(), Node.getType()->getName().length(), SemanticTokenType::Type);
+        // so tooling could color it. The written type is syntax (TypeRepr,
+        // turf-lang F-S3b): its spelling() is what the source wrote, never
+        // the identity it resolved to. Length is that spelling, which
+        // matches source for every type this can currently be (primitives,
+        // struct/enum names, generics written out in full like `List<int>`).
+        if (Node.getWrittenTypePtr())
+            addToken(Node.getTypeLoc(), Node.getWrittenTypePtr()->spelling().length(), SemanticTokenType::Type);
         if (Node.getInitializer()) {
             const_cast<ExprAST*>(Node.getInitializer())->accept(*this);
         }
@@ -571,10 +578,10 @@ public:
         // synthetic 'self' param automatically -- its Loc/TypeLoc are both
         // the default {0,0} (see ParamDecl's doc comment), and addToken()
         // already guards `loc.Line > 0`.
-        for (const auto &Param : Node.getParams()) {
+        for (const auto &Param : Node.getWrittenParams()) {
             addToken(Param.Loc, Param.Name.length(), SemanticTokenType::Parameter);
             if (Param.Type)
-                addToken(Param.TypeLoc, Param.Type->getName().length(), SemanticTokenType::Type);
+                addToken(Param.TypeLoc, Param.Type->spelling().length(), SemanticTokenType::Type);
         }
         if (Node.getBodyMut()) const_cast<ExprAST*>(Node.getBodyMut())->accept(*this);
     }
@@ -664,8 +671,8 @@ public:
 
     // Struct name at its declaration site, plus each field's own name
     // (Property, declaration) and declared type (Type). Field types aren't
-    // separate ExprAST nodes -- StructField is a plain name+TurfTypePtr
-    // pair -- but it now also carries NameLoc/TypeLoc spans (turf-lang
+    // separate ExprAST nodes -- a field is a plain name and its type syntax
+    // (WrittenField, a TypeRepr) -- but it also carries NameLoc/TypeLoc spans (turf-lang
     // added these specifically for this), so there's real data to emit
     // here even without a node to recurse into.
     void visitStructDecl(StructDeclExprAST &Node) override {
@@ -675,7 +682,7 @@ public:
             addToken(Field.NameLoc, Field.Name.length(), SemanticTokenType::Property,
                      static_cast<int>(SemanticTokenModifier::Declaration));
             if (Field.Type)
-                addToken(Field.TypeLoc, Field.Type->getName().length(), SemanticTokenType::Type);
+                addToken(Field.TypeLoc, Field.Type->spelling().length(), SemanticTokenType::Type);
         }
     }
 
@@ -707,7 +714,7 @@ public:
     // variant reads better as EnumMember than as a generic Method/Function).
     void visitScopeAccess(ScopeAccessExprAST &Node) override {
         addToken(Node.getLeftLoc(), spelledModule(Node.getLeftName()).length(), SemanticTokenType::Namespace);
-        SemanticTokenType rightType = (Node.ResolvedKind == ScopeAccessKind::EnumVariant)
+        SemanticTokenType rightType = (R_.scopeKindOf(&Node) == ScopeAccessKind::EnumVariant)
             ? SemanticTokenType::EnumMember
             : SemanticTokenType::Method;
         addToken(Node.getRightLoc(), Node.getRightName().length(), rightType);
@@ -752,7 +759,7 @@ public:
 #include <algorithm>
 
 std::vector<SemanticToken> SemanticQuery::getSemanticTokens(const DocumentAnalysis& analysis) {
-    SemanticTokensVisitor visitor;
+    SemanticTokensVisitor visitor(analysis.result);
     // Skip the synthetic prelude imports (DocumentAnalysis::
     // preludeImportCount) -- tokenizing them would emit up to 9 phantom
     // Namespace tokens overlapping the user's real first line.
@@ -781,7 +788,9 @@ namespace {
 // (every expression kind needs its own override, or the default no-op
 // ASTVisitor base silently drops everything nested inside it).
 class ReferenceVisitor : public ASTVisitor {
+    const turf::AnalysisResult& R_; // what resolution decided (the facade's queries)
 public:
+    explicit ReferenceVisitor(const turf::AnalysisResult& r) : R_(r) {}
     std::vector<ReferenceOccurrence> occurrences;
 
     void add(const SourceLocation& loc, int length, bool isDecl,
@@ -792,27 +801,27 @@ public:
     }
 
     void visitVariable(VariableExprAST &Node) override {
-        if (auto sym = Node.getResolvedSymbol()) {
+        if (auto sym = R_.symbolOf(&Node)) {
             add(Node.getLoc(), static_cast<int>(Node.getName().length()), false, sym->DeclLoc, "");
         }
     }
 
     void visitVarDecl(VarDeclExprAST &Node) override {
-        if (auto sym = Node.getResolvedSymbol()) {
+        if (auto sym = R_.symbolOf(&Node)) {
             add(Node.getNameLoc(), static_cast<int>(Node.getName().length()), true, sym->DeclLoc, "");
         }
         if (Node.getInitializer()) const_cast<ExprAST*>(Node.getInitializer())->accept(*this);
     }
 
     void visitFuncDef(FuncDefExprAST &Node) override {
-        if (auto target = Node.getResolvedDef()) {
+        if (auto target = R_.functionOf(&Node)) {
             add(Node.getNameLoc(), bareNameLength(Node.getName()), true, target->DeclLoc, target->SourceModule);
         }
         if (Node.getBodyMut()) const_cast<ExprAST*>(Node.getBodyMut())->accept(*this);
     }
 
     void visitFuncCall(FuncCallExprAST &Node) override {
-        if (auto target = Node.getResolvedCallTarget()) {
+        if (auto target = R_.functionOf(&Node)) {
             SourceLocation loc = Node.getLoc();
             int len = bareNameLength(target->BaseName);
             // `Module::func(...)`: same special-case hover()/getDeclarationLoc()
@@ -837,7 +846,7 @@ public:
 
     void visitMethodCall(MethodCallExprAST &Node) override {
         if (Node.getBase()) const_cast<ExprAST*>(Node.getBase())->accept(*this);
-        if (auto target = Node.getResolvedCallTarget()) {
+        if (auto target = R_.functionOf(&Node)) {
             add(Node.getNameLoc(), static_cast<int>(Node.getMethod().length()), false,
                 target->DeclLoc, target->SourceModule);
         }
@@ -922,7 +931,7 @@ public:
 } // namespace
 
 std::vector<ReferenceOccurrence> SemanticQuery::findAllReferenceOccurrences(const DocumentAnalysis& analysis) {
-    ReferenceVisitor visitor;
+    ReferenceVisitor visitor(analysis.result);
     for (size_t i = analysis.preludeImportCount(); i < analysis.asts().size(); ++i) {
         if (analysis.asts()[i]) const_cast<ExprAST*>(analysis.asts()[i].get())->accept(visitor);
     }
@@ -945,6 +954,9 @@ std::vector<DocumentSymbolEntry> SemanticQuery::getDocumentSymbols(const Documen
             // identical note) -- EnumDeclExprAST has no separate NameLoc.
             symbols.push_back({enumDecl->getName(), 10 /* Enum */, enumDecl->getLoc(), 1});
         } else if (auto fnDef = dynamic_cast<const FuncDefExprAST*>(node)) {
+            // A lambda is hoisted to a top-level `lambda@L:C` function the
+            // user never wrote; it belongs to the function it appears in.
+            if (fnDef->IsLambda) continue;
             symbols.push_back({fnDef->getName(), 12 /* Function */,
                                fnDef->getNameLoc(), bareNameLength(fnDef->getName())});
         }
@@ -966,7 +978,9 @@ namespace {
 //    imported modules, via visitModuleImport's recursion), so a variable's
 //    NamedType can be turned into its field/method list.
 class DocumentIndexVisitor : public ASTVisitor {
+    const turf::AnalysisResult& R_; // what resolution decided (the facade's queries)
 public:
+    explicit DocumentIndexVisitor(const turf::AnalysisResult& r) : R_(r) {}
     std::unordered_map<std::string, TurfTypePtr> VariableTypes;
     std::unordered_map<std::string, const StructDeclExprAST*> StructDecls;
     // Declaration line (1-indexed compiler convention) per variable name --
@@ -979,7 +993,7 @@ public:
     std::unordered_map<std::string, int> VariableDeclLine;
 
     void visitVarDecl(VarDeclExprAST &Node) override {
-        if (auto sym = Node.getResolvedSymbol()) {
+        if (auto sym = R_.symbolOf(&Node)) {
             VariableTypes[Node.getName()] = sym->Type;
             VariableDeclLine[Node.getName()] = Node.getNameLoc().Line;
         }
@@ -1359,7 +1373,7 @@ ResolvedCallee resolveCallee(const DocumentAnalysis& analysis, const std::string
 }
 
 std::map<std::string, TurfTypePtr> variableTypesOf(const DocumentAnalysis& analysis) {
-    DocumentIndexVisitor indexer;
+    DocumentIndexVisitor indexer(analysis.result);
     for (const auto& ast : analysis.asts())
         if (ast) const_cast<ExprAST*>(ast.get())->accept(indexer);
     std::map<std::string, TurfTypePtr> out;
@@ -1669,7 +1683,7 @@ std::vector<CompletionItem> SemanticQuery::getCompletions(const DocumentAnalysis
     }
 
     if (ctx.kind == TriggerContext::Kind::MemberAccess) {
-        DocumentIndexVisitor indexer;
+        DocumentIndexVisitor indexer(analysis.result);
         for (const auto& ast : analysis.asts())
             if (ast) const_cast<ExprAST*>(ast.get())->accept(indexer);
 
@@ -1684,7 +1698,7 @@ std::vector<CompletionItem> SemanticQuery::getCompletions(const DocumentAnalysis
             CompletionItem item;
             item.label = field.Name;
             item.kind = 5; // Field
-            item.detail = field.Type ? field.Type->getName() : "";
+            item.detail = field.Type ? field.Type->spelling() : "";
             // "p. lists its fields then instance
             // methods" -- true of the emission order below already, but a
             // client without an explicit sortText sorts the list

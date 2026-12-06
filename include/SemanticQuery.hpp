@@ -149,7 +149,8 @@ public:
 
     // Returns the location of the declaration for the symbol referenced by the node,
     // along with the module name if it's imported.
-    static std::optional<SymbolLocation> getDeclarationLoc(const ExprAST* node);
+    static std::optional<SymbolLocation> getDeclarationLoc(const DocumentAnalysis& analysis,
+                                                           const ExprAST* node);
 
     // textDocument/typeDefinition: from a variable/expression to the
     // declaration of its *type* (struct or enum), not the variable itself.

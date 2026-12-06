@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0
+
+- The language server embeds the TurfLang 2.4.0 compiler front end, and the
+  extension bundles its standard library, so diagnostics, quick fixes and
+  completion follow 2.4.0: every independent mistake in a file at once,
+  diagnostics with notes that show the related code, and lambdas and closures.
+- `fn(` in an expression highlights as a lambda, and a lambda's hidden
+  function is not listed in the outline.
+- Hover and the type shown for a variable read the type as the program writes
+  it; a type the compiler could not decide reads `unknown`.
+
 ## 1.3.0
 
 - The language server embeds the TurfLang 2.3.0 compiler front end, and the

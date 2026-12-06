@@ -1191,7 +1191,7 @@ void LSPHandler::doHover(json id, std::string uri, LspPosition pos, std::shared_
             // getDeclarationLoc() doesn't resolve) simply gets none, which
             // is correct -- there's no single declaration line to attach a
             // "doc comment" to for those.
-            if (auto declLocOpt = SemanticQuery::getDeclarationLoc(node);
+            if (auto declLocOpt = SemanticQuery::getDeclarationLoc(*analysis, node);
                 declLocOpt && declLocOpt->loc.Line > 0) {
                 std::string docComment;
                 if (declLocOpt->moduleName.empty()) {
@@ -1241,7 +1241,7 @@ void LSPHandler::doDefinition(json id, std::string uri, LspPosition pos, std::sh
     json result = nullptr;
     const ExprAST* node = SemanticQuery::findNodeAt(*analysis, compLine, compCol);
     if (node) {
-        auto declLocOpt = SemanticQuery::getDeclarationLoc(node);
+        auto declLocOpt = SemanticQuery::getDeclarationLoc(*analysis, node);
         if (declLocOpt && declLocOpt->loc.Line > 0) {
             std::string targetUri = uri;
             bool haveTarget = true;
@@ -1387,7 +1387,7 @@ void LSPHandler::doDocumentHighlight(json id, std::string uri, LspPosition pos, 
     json result = nullptr;
     const ExprAST* node = SemanticQuery::findNodeAt(*analysis, compLine, compCol);
     if (node) {
-        auto target = SemanticQuery::getDeclarationLoc(node);
+        auto target = SemanticQuery::getDeclarationLoc(*analysis, node);
         if (target && target->loc.Line > 0) {
             auto occurrences = SemanticQuery::findAllReferenceOccurrences(*analysis);
             json highlights = json::array();
@@ -1429,7 +1429,7 @@ std::optional<std::vector<LSPHandler::FoundOccurrence>> LSPHandler::collectWorks
 
     const ExprAST* node = SemanticQuery::findNodeAt(*analysis, compLine, compCol);
     if (!node) return std::nullopt;
-    auto target = SemanticQuery::getDeclarationLoc(node);
+    auto target = SemanticQuery::getDeclarationLoc(*analysis, node);
     if (!target || target->loc.Line <= 0) return std::nullopt;
 
     // Resolve the target's own module to an absolute path ONCE, against
@@ -1598,7 +1598,7 @@ void LSPHandler::doPrepareRename(json id, std::string uri, LspPosition pos,
     const ExprAST* node = SemanticQuery::findNodeAt(*analysis, compLine, compCol);
     json result = nullptr;
     if (node) {
-        auto target = SemanticQuery::getDeclarationLoc(node);
+        auto target = SemanticQuery::getDeclarationLoc(*analysis, node);
         // Reject: unresolved (typo/mid-edit), a builtin/synthetic decl
         // ({0,0} -- assert, primitive-type methods, ...), or a stdlib
         // symbol (the user can't
@@ -1664,7 +1664,7 @@ void LSPHandler::doRename(json id, std::string uri, LspPosition pos, std::string
         mapper.toCompilerLineCol(pos, compLine, compCol);
         const ExprAST* node = SemanticQuery::findNodeAt(*analysis, compLine, compCol);
         if (!node) { sendResponse(id, nullptr); return; }
-        auto target = SemanticQuery::getDeclarationLoc(node);
+        auto target = SemanticQuery::getDeclarationLoc(*analysis, node);
         if (!target || target->loc.Line <= 0) { sendResponse(id, nullptr); return; }
         std::string docPath = uriToPath(uri);
         std::string targetFilePath = target->moduleName.empty() ? docPath
