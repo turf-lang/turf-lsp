@@ -15,8 +15,8 @@ the compiler itself and not from a second implementation of the language.
 Install **Turf** (`turflang.turf`) from the Visual Studio Marketplace, or from
 Open VSX if you use VSCodium, Cursor, Windsurf or another fork, and open a `.tr`
 file. The extension carries the language server and the standard library, so there
-is nothing else to install or configure. It is published for Linux x64, Windows x64
-and macOS on Apple silicon. See [editors/vscode/README.md](editors/vscode/README.md)
+is nothing else to install or configure. It is published for Linux x64, Linux arm64,
+Windows x64 and macOS on Apple silicon. See [editors/vscode/README.md](editors/vscode/README.md)
 for its commands and settings.
 
 Editing needs nothing more. Running a program needs the Turf toolchain (the `turf`

@@ -15,6 +15,9 @@ source:
     - target: linux_x64_gnu
       file: turf-lsp-linux-x64-{{ version | strip_prefix "v" }}.tar.gz
       bin: turf-lsp-linux-x64-{{ version | strip_prefix "v" }}/bin/turf-lsp
+    - target: linux_arm64_gnu
+      file: turf-lsp-linux-arm64-{{ version | strip_prefix "v" }}.tar.gz
+      bin: turf-lsp-linux-arm64-{{ version | strip_prefix "v" }}/bin/turf-lsp
     - target: darwin_arm64
       file: turf-lsp-darwin-arm64-{{ version | strip_prefix "v" }}.tar.gz
       bin: turf-lsp-darwin-arm64-{{ version | strip_prefix "v" }}/bin/turf-lsp

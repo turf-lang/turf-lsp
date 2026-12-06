@@ -64,8 +64,9 @@ it. It writes the `.vsix` and the standalone server archive
 
 ## Continuous integration
 
-- `build.yml` runs on every push and pull request, on Linux x64, Windows x64 and
-  macOS arm64. Each job builds `turf` and a statically linked server against the
+- `build.yml` runs on every push and pull request, on Linux x64, Linux arm64,
+  Windows x64 and macOS arm64 (the two Linux builds are one matrix job, in an
+  `ubuntu:22.04` container for the glibc floor). Each job builds `turf` and a statically linked server against the
   compiler release in `TURF_LANG_REF` (`v2.4.0`; a release ships against a
   released compiler, never its `master`), with `turf` at the turf-cli revision
   that release pins, runs the unit tests, the grammar check and the smoke test,
@@ -91,14 +92,15 @@ it. It writes the `.vsix` and the standalone server archive
    the entry to `editors/vscode/CHANGELOG.md`.
 2. Push a tag `vX.Y.Z`. `release.yml` refuses a tag that differs from the
    extension's version, runs the whole of `build.yml`, then:
-   - attaches the three `.vsix` files and the server archives
+   - checks that every platform's `.vsix` and server archive is there, then
+     attaches the four `.vsix` files and the server archives
      `turf-lsp-<target>-<version>` to a GitHub release;
    - publishes the `.vsix` files to the Visual Studio Marketplace if the
      repository secret `VSCE_PAT` is set, and to Open VSX if `OVSX_PAT` is set
      (creating the publisher's namespace there if it does not exist). A registry
      without its token is skipped, not failed.
 
-The targets are `linux-x64`, `win32-x64` and `darwin-arm64`.
+The targets are `linux-x64`, `linux-arm64`, `win32-x64` and `darwin-arm64`.
 
 ## Adding a feature
 

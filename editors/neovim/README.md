@@ -84,7 +84,9 @@ above except the filetype line:
 - [`upstream/mason-registry/packages/turf-lsp/package.yaml`](upstream/mason-registry/packages/turf-lsp/package.yaml)
   goes to [mason-org/mason-registry](https://github.com/mason-org/mason-registry).
   It installs the release archives `turf-lsp-<platform>-<version>` from the tag it
-  names, currently `v1.4.0`, for `linux_x64_gnu`, `darwin_arm64` and `win_x64`. Once
+  names, currently `v1.4.0`, for `linux_x64_gnu`, `linux_arm64_gnu`, `darwin_arm64`
+  and `win_x64` (the first release with a Linux arm64 archive is the one after
+  1.4.0: submit the file with that tag, not before). Once
   it is merged, `:MasonInstall turf-lsp` works. For a new release, change the tag
   in `source.id`.
 - [`upstream/nvim-lspconfig/lsp/turf_ls.lua`](upstream/nvim-lspconfig/lsp/turf_ls.lua)

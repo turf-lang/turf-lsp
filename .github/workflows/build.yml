@@ -5,7 +5,8 @@ name: Build, test, package
 # standard library inside. The last step of each job installs THAT .vsix into a
 # real VS Code and drives it, so what is tested is what a user installs.
 #
-# Platforms: Linux x64, Windows x64, macOS arm64 (the compiler's Tier 1).
+# Platforms: Linux x64, Linux arm64, Windows x64, macOS arm64 (the platforms
+# the compiler ships archives for).
 #
 # The package step refuses a server that depends on libraries a user may
 # lack, and prints which, so a mistake in the static link cannot ship.
@@ -25,8 +26,21 @@ env:
   TURF_LANG_REF: v2.4.0
 
 jobs:
-  linux-x64:
-    runs-on: ubuntu-latest
+  # One job, two architectures: arm64 runs on GitHub's arm64 runner, the same
+  # steps and packages (apt.llvm.org publishes arm64), as turf-lang's own
+  # build-archives.yml does for its linux-arm64 archive. A matrix, so the two
+  # cannot drift apart.
+  linux:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-latest
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     # The server runs on the glibc of the system it is built on and anything
     # newer, so it is built in the oldest image the compiler's own Linux
     # archive supports, not on the runner (ubuntu-latest's glibc gave a 1.0.0
@@ -34,7 +48,7 @@ jobs:
     # Debian 12). "The glibc floor" below checks the result.
     container: ubuntu:22.04
     env:
-      TARGET: linux-x64
+      TARGET: ${{ matrix.target }}
       GLIBC_FLOOR: "2.35"
     steps:
       # A bare image, the job running as root: sudo is installed so the steps
