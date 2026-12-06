@@ -379,7 +379,7 @@ std::optional<HoverInfo> SemanticQuery::hover(const DocumentAnalysis& analysis, 
     } else if (auto structDecl = dynamic_cast<const StructDeclExprAST*>(node)) {
         std::string text = "```turf\nstruct " + structDecl->getName() + " {\n";
         for (const auto& field : structDecl->getFields()) {
-            text += "    " + field.Name + ": " + (field.Type ? field.Type->getName() : "unknown") + "\n";
+            text += "    " + field.Name + ": " + (field.Type ? field.Type->spelling() : "unknown") + "\n";
         }
         text += "}\n```";
         return HoverInfo{text, structDecl->getNameLoc(), static_cast<int>(structDecl->getName().length())};
@@ -559,14 +559,13 @@ public:
         addToken(Node.getNameLoc(), Node.getName().length(), SemanticTokenType::Variable, modifiers);
         // Type annotation (`: int` in `mut x: int = 5;`) -- turf-lang's
         // parser started recording this span on VarDeclExprAST specifically
-        // so tooling could color it (TurfType itself has no source location
-        // of its own; see VarDeclExprAST::TypeLoc's doc comment). Length is
-        // the type's rendered name, which matches source for every type this
-        // can currently be (primitives, struct/enum names, generics written
-        // out in full like `List<int>` -- there's no shorthand spelling that
-        // could disagree with getName()).
+        // so tooling could color it. The written type is syntax (TypeRepr,
+        // turf-lang F-S3b): its spelling() is what the source wrote, never
+        // the identity it resolved to. Length is that spelling, which
+        // matches source for every type this can currently be (primitives,
+        // struct/enum names, generics written out in full like `List<int>`).
         if (Node.getWrittenTypePtr())
-            addToken(Node.getTypeLoc(), Node.getWrittenTypePtr()->getName().length(), SemanticTokenType::Type);
+            addToken(Node.getTypeLoc(), Node.getWrittenTypePtr()->spelling().length(), SemanticTokenType::Type);
         if (Node.getInitializer()) {
             const_cast<ExprAST*>(Node.getInitializer())->accept(*this);
         }
@@ -582,7 +581,7 @@ public:
         for (const auto &Param : Node.getWrittenParams()) {
             addToken(Param.Loc, Param.Name.length(), SemanticTokenType::Parameter);
             if (Param.Type)
-                addToken(Param.TypeLoc, Param.Type->getName().length(), SemanticTokenType::Type);
+                addToken(Param.TypeLoc, Param.Type->spelling().length(), SemanticTokenType::Type);
         }
         if (Node.getBodyMut()) const_cast<ExprAST*>(Node.getBodyMut())->accept(*this);
     }
@@ -672,8 +671,8 @@ public:
 
     // Struct name at its declaration site, plus each field's own name
     // (Property, declaration) and declared type (Type). Field types aren't
-    // separate ExprAST nodes -- StructField is a plain name+TurfTypePtr
-    // pair -- but it now also carries NameLoc/TypeLoc spans (turf-lang
+    // separate ExprAST nodes -- a field is a plain name and its type syntax
+    // (WrittenField, a TypeRepr) -- but it also carries NameLoc/TypeLoc spans (turf-lang
     // added these specifically for this), so there's real data to emit
     // here even without a node to recurse into.
     void visitStructDecl(StructDeclExprAST &Node) override {
@@ -683,7 +682,7 @@ public:
             addToken(Field.NameLoc, Field.Name.length(), SemanticTokenType::Property,
                      static_cast<int>(SemanticTokenModifier::Declaration));
             if (Field.Type)
-                addToken(Field.TypeLoc, Field.Type->getName().length(), SemanticTokenType::Type);
+                addToken(Field.TypeLoc, Field.Type->spelling().length(), SemanticTokenType::Type);
         }
     }
 
@@ -1699,7 +1698,7 @@ std::vector<CompletionItem> SemanticQuery::getCompletions(const DocumentAnalysis
             CompletionItem item;
             item.label = field.Name;
             item.kind = 5; // Field
-            item.detail = field.Type ? field.Type->getName() : "";
+            item.detail = field.Type ? field.Type->spelling() : "";
             // "p. lists its fields then instance
             // methods" -- true of the emission order below already, but a
             // client without an explicit sortText sorts the list
